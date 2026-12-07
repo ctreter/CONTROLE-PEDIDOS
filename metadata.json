@@ -1,0 +1,6 @@
+{
+  "name": "Gestão de Pedidos Internos",
+  "description": "Sistema para controle de pedidos internos de compra com cadastro de fornecedores, base integrada de lojas e emissão de relatório final por pedido.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
