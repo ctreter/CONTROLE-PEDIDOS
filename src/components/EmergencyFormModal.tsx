@@ -12,7 +12,6 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { User } from 'firebase/auth';
 import { PurchaseOrder, QuoteAttachment, Supplier } from '../types';
 import {
   APPROVAL_RECIPIENT_EMAIL,
@@ -20,15 +19,13 @@ import {
   buildEmergencyApprovalEmailContent,
   buildEmergencyApprovalSubject,
   buildEmergencyFormDefaults,
-  clearGmailAccessToken,
   EmergencyFormData,
-  getCachedGmailSession,
-  getGmailAccessToken,
+  getSessionUser,
   initGmailAuth,
-  isGmailOAuthConfigured,
   PREFERRED_SENDER_EMAIL,
   sendOrderEmailViaGmail,
-  signInWithGmail,
+  SessionUser,
+  signInWithGmailRedirect,
   signOutGmail,
 } from '../utils/gmailClient';
 import { downloadEmergencyFormPdf } from '../utils/pdfGenerator';
@@ -56,6 +53,12 @@ const GROUP_COMPANIES = [
   'Z&M',
 ];
 
+function sessionEmail(user: SessionUser | null): string | undefined {
+  if (!user) return undefined;
+  if (user.email) return user.email;
+  return user.emails?.find((e) => e.value)?.value;
+}
+
 export function EmergencyFormModal({
   order,
   supplier,
@@ -73,20 +76,14 @@ export function EmergencyFormModal({
     aprovadoresIndicados: 'Felipe Araujo.',
   });
 
-  const [authUser, setAuthUser] = useState<User | null>(
-    () => getCachedGmailSession().user
-  );
-  const [hasToken, setHasToken] = useState<boolean>(
-    () => getCachedGmailSession().hasToken
-  );
+  const [authUser, setAuthUser] = useState<SessionUser | null>(null);
+  const [hasToken, setHasToken] = useState<boolean>(false);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState('');
   const [extraAttachments, setExtraAttachments] = useState<QuoteAttachment[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const extraFileInputRef = useRef<HTMLInputElement>(null);
-
-  const oauthConfigured = isGmailOAuthConfigured();
 
   useEffect(() => {
     const unsubscribe = initGmailAuth((user, tokenReady) => {
@@ -102,9 +99,10 @@ export function EmergencyFormModal({
     setFormData(buildEmergencyFormDefaults(order, supplier?.nome));
     setExtraAttachments([]);
     setError('');
-    const cached = getCachedGmailSession();
-    setAuthUser(cached.user);
-    setHasToken(cached.hasToken);
+    void getSessionUser().then((user) => {
+      setAuthUser(user);
+      setHasToken(Boolean(user));
+    });
   }, [order, supplier?.nome]);
 
   if (!order) return null;
@@ -117,28 +115,14 @@ export function EmergencyFormModal({
         ? '10ka50k'
         : 'acima50k';
 
-  const handleGoogleSignIn = async (
-    forceAccountSelect = false
-  ): Promise<{ user: User; accessToken: string } | null> => {
+  const handleGoogleSignIn = async (): Promise<void> => {
     setError('');
     setIsLoggingIn(true);
     try {
-      const { user, accessToken } = await signInWithGmail({
-        loginHint: forceAccountSelect
-          ? undefined
-          : authUser?.email || PREFERRED_SENDER_EMAIL,
-        forceAccountSelect,
-      });
-      setAuthUser(user);
-      setHasToken(true);
-      return { user, accessToken };
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Não foi possível conectar a conta Gmail.'
-      );
-      return null;
+      // Redireciona para o backend (Passport), que cuida do OAuth do Google.
+      await signInWithGmailRedirect();
+    } catch {
+      setError('Não foi possível conectar a conta Gmail.');
     } finally {
       setIsLoggingIn(false);
     }
@@ -146,8 +130,8 @@ export function EmergencyFormModal({
 
   const handleSignOut = async () => {
     await signOutGmail();
-    setAuthUser(null);
-    setHasToken(false);
+    // A sessão é encerrada no backend via /auth/logout.
+    window.location.href = '/auth/logout';
   };
 
   const handleAttachQuote = async (file: File | undefined) => {
@@ -212,14 +196,12 @@ export function EmergencyFormModal({
       return;
     }
 
-    let token = await getGmailAccessToken();
-    let activeEmail = authUser?.email || PREFERRED_SENDER_EMAIL;
-    if (!token) {
-      const signedIn = await handleGoogleSignIn(false);
-      if (!signedIn) return;
-      token = signedIn.accessToken;
-      activeEmail = signedIn.user.email || activeEmail;
+    if (!authUser) {
+      await handleGoogleSignIn();
+      return;
     }
+
+    const activeEmail = sessionEmail(authUser) || PREFERRED_SENDER_EMAIL;
 
     const allAttachments: QuoteAttachment[] = [
       ...(order.orcamentoAnexo ? [order.orcamentoAnexo] : []),
@@ -234,7 +216,6 @@ export function EmergencyFormModal({
     setIsSending(true);
     try {
       const sentResult = await sendOrderEmailViaGmail({
-        accessToken: token,
         toEmail: APPROVAL_RECIPIENT_EMAIL,
         toName: APPROVAL_RECIPIENT_NAME,
         subject: subject.trim(),
@@ -263,7 +244,6 @@ export function EmergencyFormModal({
         message.includes('401') ||
         message.toLowerCase().includes('invalid credentials')
       ) {
-        clearGmailAccessToken();
         setHasToken(false);
       }
       setError(message);
@@ -321,20 +301,6 @@ export function EmergencyFormModal({
 
         {/* Scrollable Content */}
         <div className="p-6 space-y-4 overflow-y-auto bg-slate-50/70">
-          {!oauthConfigured && (
-            <div className="flex items-start gap-2.5 px-3.5 py-3 text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg">
-              <AlertCircle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-semibold">
-                  Integração do Gmail aguardando configuração
-                </p>
-                <p className="mt-0.5 text-amber-800">
-                  Recarregue o aplicativo após concluir a conexão com o Gmail.
-                </p>
-              </div>
-            </div>
-          )}
-
           {/* Gmail Session Strip */}
           <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 bg-white border border-slate-200 rounded-lg">
             {!authUser ? (
@@ -345,8 +311,8 @@ export function EmergencyFormModal({
                 </div>
                 <button
                   type="button"
-                  onClick={() => void handleGoogleSignIn(false)}
-                  disabled={isLoggingIn || !oauthConfigured}
+                  onClick={() => void handleGoogleSignIn()}
+                  disabled={isLoggingIn}
                   className="inline-flex items-center gap-2.5 px-3.5 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-md shadow-xs hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
                 >
                   <svg className="h-4 w-4 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
@@ -376,12 +342,12 @@ export function EmergencyFormModal({
                   <span className="font-medium text-emerald-700">
                     {hasToken ? 'Gmail conectado:' : 'Conta mantida:'}
                   </span>{' '}
-                  <strong className="font-mono">{authUser.email}</strong>
+                  <strong className="font-mono">{sessionEmail(authUser)}</strong>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => void handleGoogleSignIn(true)}
+                    onClick={() => void handleGoogleSignIn()}
                     className="text-xs font-medium text-blue-700 hover:underline cursor-pointer"
                   >
                     Trocar conta
@@ -846,7 +812,7 @@ export function EmergencyFormModal({
             <button
               type="button"
               onClick={() => void handleSendForApproval()}
-              disabled={isSending || isLoggingIn || !oauthConfigured}
+              disabled={isSending || isLoggingIn}
               className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-amber-600 hover:bg-amber-700 disabled:opacity-50 rounded-lg cursor-pointer"
             >
               {isSending || isLoggingIn ? (
@@ -866,3 +832,4 @@ export function EmergencyFormModal({
     </div>
   );
 }
+
