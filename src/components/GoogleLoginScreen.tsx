@@ -1,93 +1,54 @@
 import React, { useState } from 'react';
 import {
   AlertCircle,
-  Check,
   ClipboardList,
-  Copy,
   Loader2,
   Mail,
   ShieldCheck,
 } from 'lucide-react';
-import { User } from 'firebase/auth';
-import {
-  getActiveFirebaseProjectId,
-  GmailAuthError,
-  isGmailOAuthConfigured,
-  PREFERRED_SENDER_EMAIL,
-  signInWithGmail,
-  signInWithGmailRedirect,
-} from '../utils/gmailClient';
 
-interface GoogleLoginScreenProps {
-  onSignedIn: (user: User) => void;
+// Tipo local de usuário de sessão (substitui o firebase/auth User)
+interface SessionUser {
+  id: string;
+  displayName?: string | null;
+  emails?: Array<{ value?: string }>;
+  photos?: Array<{ value?: string }>;
+  email?: string;
 }
 
-export function GoogleLoginScreen({ onSignedIn }: GoogleLoginScreenProps) {
-  const [isLoggingIn, setIsLoggingIn] = useState(false);
-  const [error, setError] = useState('');
-  const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
-  const [copiedDomain, setCopiedDomain] = useState(false);
-  const [lastHint, setLastHint] = useState<string | undefined>(undefined);
-  const oauthConfigured = isGmailOAuthConfigured();
-  const currentHostname =
-    typeof window !== 'undefined' ? window.location.hostname : '';
-  const projectId = getActiveFirebaseProjectId();
+// E-mail preferencial usado como dica de login (opcional).
+// Deixe vazio para ocultar o botão de atalho e usar apenas "Sign in with Google".
+const PREFERRED_SENDER_EMAIL = '';
 
-  const handleSignIn = async (loginHint?: string) => {
-    setError('');
-    setErrorCode(undefined);
-    setCopiedDomain(false);
-    setLastHint(loginHint);
-    setIsLoggingIn(true);
-    try {
-      const { user } = await signInWithGmail({
-        loginHint,
-        forceAccountSelect: true,
-      });
-      onSignedIn(user);
-    } catch (err) {
-      if (err instanceof GmailAuthError) {
-        setErrorCode(err.code);
-        setError(err.message);
-      } else {
-        setError(
-          err instanceof Error
-            ? err.message
-            : 'Não foi possível entrar com a conta Google.'
-        );
-      }
-    } finally {
-      setIsLoggingIn(false);
-    }
-  };
+interface GoogleLoginScreenProps {
+  // Mantido para compatibilidade com App.tsx. O fluxo atual usa redirecionamento
+  // para /auth/google; a sessão chega por /api/user após o retorno do Google.
+  onSignedIn: (user: SessionUser) => void;
+}
 
-  const handleRedirectFallback = async () => {
-    setError('');
-    setIsLoggingIn(true);
-    try {
-      await signInWithGmailRedirect({
-        loginHint: lastHint,
-        forceAccountSelect: true,
-      });
-    } catch (err) {
-      setIsLoggingIn(false);
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Não foi possível redirecionar para o login do Google.'
-      );
-    }
-  };
+function readAuthError(): string {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('error') === 'access_denied') {
+    return 'Login cancelado. Nenhuma conta Google foi autorizada.';
+  }
+  const message = params.get('message');
+  if (message) return message;
+  const error = params.get('error');
+  if (error) return `Falha na autenticação Google (${error}).`;
+  return '';
+}
 
-  const handleCopyHostname = async () => {
-    if (!currentHostname) return;
-    try {
-      await navigator.clipboard.writeText(currentHostname);
-      setCopiedDomain(true);
-      setTimeout(() => setCopiedDomain(false), 2500);
-    } catch {
-      // Clipboard API unavailable
-    }
+export function GoogleLoginScreen(_: GoogleLoginScreenProps) {
+  const [isRedirecting, setIsRedirecting] = useState(false);
+  const [error] = useState<string>(readAuthError);
+
+  const handleSignIn = (loginHint?: string) => {
+    if (isRedirecting) return;
+    setIsRedirecting(true);
+    const url = loginHint
+      ? `/auth/google?loginHint=${encodeURIComponent(loginHint)}`
+      : '/auth/google';
+    window.location.href = url;
   };
 
   return (
@@ -109,7 +70,7 @@ export function GoogleLoginScreen({ onSignedIn }: GoogleLoginScreenProps) {
           </div>
 
           <p className="mt-4 text-sm text-slate-600 leading-relaxed">
-            Faça login com sua conta Google para abrir seu painel exclusivo de pedidos do zero e enviar solicitações indexadas diretamente ao seu Gmail.
+            Faça login com sua conta Google para abrir seu painel exclusivo de pedidos e enviar solicitações indexadas diretamente ao seu Gmail.
           </p>
         </div>
 
@@ -118,7 +79,7 @@ export function GoogleLoginScreen({ onSignedIn }: GoogleLoginScreenProps) {
             <li className="flex items-start gap-2.5">
               <ShieldCheck className="h-4 w-4 text-blue-700 shrink-0 mt-0.5" />
               <span>
-                Cada conta Google iniciará o controle de pedidos e o cadastro de fornecedores do zero, isolado das demais contas.
+                Cada conta Google inicia o controle de pedidos e o cadastro de fornecedores do zero, isolado das demais contas.
               </span>
             </li>
             <li className="flex items-start gap-2.5">
@@ -129,65 +90,13 @@ export function GoogleLoginScreen({ onSignedIn }: GoogleLoginScreenProps) {
             </li>
           </ul>
 
-          {!oauthConfigured && (
-            <div className="flex items-start gap-2 px-3.5 py-2.5 text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg">
-              <AlertCircle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
-              <span>
-                Configuração de autenticação Google pendente neste ambiente.
-              </span>
-            </div>
-          )}
-
           {error && (
             <div
               role="alert"
-              className="space-y-2 px-3.5 py-2.5 text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg"
+              className="flex items-start gap-2 px-3.5 py-2.5 text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg"
             >
-              <div className="flex items-start gap-2">
-                <AlertCircle className="h-4 w-4 text-red-700 shrink-0 mt-0.5" />
-                <span>{error}</span>
-              </div>
-
-              {errorCode === 'auth/unauthorized-domain' && currentHostname && (
-                <div className="pt-1 pl-6 space-y-1.5">
-                  {projectId && (
-                    <p className="text-[11px] text-red-700">
-                      Projeto Firebase ativo:{' '}
-                      <span className="font-mono font-semibold">{projectId}</span>
-                    </p>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyHostname()}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-red-900 bg-white border border-red-300 rounded hover:bg-red-100/60 cursor-pointer"
-                  >
-                    {copiedDomain ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-emerald-700" />
-                        Domínio copiado
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" />
-                        Copiar domínio ({currentHostname})
-                      </>
-                    )}
-                  </button>
-                </div>
-              )}
-
-              {errorCode === 'auth/popup-blocked' && (
-                <div className="pt-1 pl-6">
-                  <button
-                    type="button"
-                    onClick={() => void handleRedirectFallback()}
-                    disabled={isLoggingIn}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-red-900 bg-white border border-red-300 rounded hover:bg-red-100/60 cursor-pointer"
-                  >
-                    Entrar via redirecionamento
-                  </button>
-                </div>
-              )}
+              <AlertCircle className="h-4 w-4 text-red-700 shrink-0 mt-0.5" />
+              <span>{error}</span>
             </div>
           )}
 
@@ -195,10 +104,10 @@ export function GoogleLoginScreen({ onSignedIn }: GoogleLoginScreenProps) {
             <button
               type="button"
               onClick={() => void handleSignIn()}
-              disabled={isLoggingIn || !oauthConfigured}
+              disabled={isRedirecting}
               className="w-full inline-flex items-center justify-center gap-3 px-4 py-2.5 text-sm font-medium text-slate-800 bg-white border border-slate-300 rounded-lg shadow-xs hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
             >
-              {isLoggingIn ? (
+              {isRedirecting ? (
                 <Loader2 className="h-4 w-4 animate-spin text-slate-600" />
               ) : (
                 <svg className="h-4 w-4 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
@@ -220,20 +129,23 @@ export function GoogleLoginScreen({ onSignedIn }: GoogleLoginScreenProps) {
                   />
                 </svg>
               )}
-              {isLoggingIn ? 'Conectando conta Google...' : 'Sign in with Google'}
+              {isRedirecting ? 'Redirecionando para o Google...' : 'Sign in with Google'}
             </button>
 
-            <button
-              type="button"
-              onClick={() => void handleSignIn(PREFERRED_SENDER_EMAIL)}
-              disabled={isLoggingIn || !oauthConfigured}
-              className="w-full px-3 py-2 text-xs font-medium text-blue-700 bg-blue-50/70 hover:bg-blue-50 border border-blue-200 rounded-lg disabled:opacity-50 cursor-pointer"
-            >
-              Entrar como {PREFERRED_SENDER_EMAIL}
-            </button>
+            {PREFERRED_SENDER_EMAIL && (
+              <button
+                type="button"
+                onClick={() => void handleSignIn(PREFERRED_SENDER_EMAIL)}
+                disabled={isRedirecting}
+                className="w-full px-3 py-2 text-xs font-medium text-blue-700 bg-blue-50/70 hover:bg-blue-50 border border-blue-200 rounded-lg disabled:opacity-50 cursor-pointer"
+              >
+                Entrar como {PREFERRED_SENDER_EMAIL}
+              </button>
+            )}
           </div>
         </div>
       </div>
     </div>
   );
 }
+
