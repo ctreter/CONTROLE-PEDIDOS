@@ -91,10 +91,14 @@ export function SuppliersView({
         {filtered.length === 0 ? (
           <div className="p-12 text-center">
             <p className="text-sm font-medium text-slate-900">
-              Nenhum fornecedor encontrado
+              {suppliers.length === 0
+                ? 'Cadastro de fornecedores zerado para esta conta'
+                : 'Nenhum fornecedor encontrado'}
             </p>
             <p className="text-sm text-slate-500 mt-1">
-              Ajuste os filtros de busca ou cadastre um novo fornecedor para utilizar nos pedidos.
+              {suppliers.length === 0
+                ? 'Cadastre um novo fornecedor manualmente ou importe um orçamento em PDF para preenchimento automático.'
+                : 'Ajuste os filtros de busca ou cadastre um novo fornecedor para utilizar nos pedidos.'}
             </p>
             <button
               type="button"

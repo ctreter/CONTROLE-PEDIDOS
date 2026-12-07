@@ -118,7 +118,7 @@ export function GoogleLoginScreen({ onSignedIn }: GoogleLoginScreenProps) {
             <li className="flex items-start gap-2.5">
               <ShieldCheck className="h-4 w-4 text-blue-700 shrink-0 mt-0.5" />
               <span>
-                Cada conta Google iniciará um controle de pedidos novo e zerado, isolado das demais contas.
+                Cada conta Google iniciará o controle de pedidos e o cadastro de fornecedores do zero, isolado das demais contas.
               </span>
             </li>
             <li className="flex items-start gap-2.5">

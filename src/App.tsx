@@ -1,9 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
-import {
-  INITIAL_SUPPLIERS,
-  SUPPLIERS_FROM_SHEET,
-} from './data/initialData';
 import { INITIAL_STORES } from './data/stores';
 import {
   ActiveTab,
@@ -37,10 +33,9 @@ function getAccountKeys(accountKey: string) {
   const safeKey = accountKey.replace(/[^a-zA-Z0-9_-]/g, '_');
   return {
     orders: `pedidos_stz_orders_v1_${safeKey}`,
-    suppliers: `pedidos_stz_suppliers_v1_${safeKey}`,
+    suppliers: `pedidos_stz_suppliers_v2_${safeKey}`,
     stores: `pedidos_stz_stores_v1_${safeKey}`,
     sentEmails: `pedidos_stz_sent_emails_v1_${safeKey}`,
-    sheetSeeded: `pedidos_stz_sheet_seeded_v1_${safeKey}`,
   };
 }
 
@@ -54,26 +49,6 @@ function loadFromStorage<T>(key: string, fallback: T): T {
   }
 }
 
-function loadSuppliersForAccount(accountKey: string): Supplier[] {
-  const keys = getAccountKeys(accountKey);
-  const existing = loadFromStorage<Supplier[]>(keys.suppliers, INITIAL_SUPPLIERS);
-  try {
-    if (localStorage.getItem(keys.sheetSeeded) === '1') {
-      return existing;
-    }
-    const existingCnpjs = new Set(
-      existing.map((s) => s.cnpj.replace(/\D/g, ''))
-    );
-    const missing = SUPPLIERS_FROM_SHEET.filter(
-      (s) => !existingCnpjs.has(s.cnpj.replace(/\D/g, ''))
-    );
-    localStorage.setItem(keys.sheetSeeded, '1');
-    return missing.length > 0 ? [...missing, ...existing] : existing;
-  } catch {
-    return existing;
-  }
-}
-
 function loadAccountBundle(accountKey: string): {
   orders: PurchaseOrder[];
   suppliers: Supplier[];
@@ -83,7 +58,7 @@ function loadAccountBundle(accountKey: string): {
   const keys = getAccountKeys(accountKey);
   return {
     orders: loadFromStorage<PurchaseOrder[]>(keys.orders, []),
-    suppliers: loadSuppliersForAccount(accountKey),
+    suppliers: loadFromStorage<Supplier[]>(keys.suppliers, []),
     stores: loadFromStorage<Store[]>(keys.stores, INITIAL_STORES),
     sentEmails: loadFromStorage<SentEmailRecord[]>(keys.sentEmails, []),
   };
@@ -99,7 +74,7 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
-  const [suppliers, setSuppliers] = useState<Supplier[]>(INITIAL_SUPPLIERS);
+  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [stores, setStores] = useState<Store[]>(INITIAL_STORES);
   const [sentEmails, setSentEmails] = useState<SentEmailRecord[]>([]);
 
@@ -183,7 +158,7 @@ export default function App() {
     if (!authUser) {
       setLoadedAccountUid(null);
       setOrders([]);
-      setSuppliers(INITIAL_SUPPLIERS);
+      setSuppliers([]);
       setStores(INITIAL_STORES);
       setSentEmails([]);
       return;
