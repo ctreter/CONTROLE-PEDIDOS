@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { User } from 'firebase/auth';
 import { INITIAL_STORES } from './data/stores';
 import {
   ActiveTab,
@@ -22,12 +21,25 @@ import { OrderReportModal } from './components/OrderReportModal';
 import { GmailSendModal, GmailSentPayload } from './components/GmailSendModal';
 import { GoogleLoginScreen } from './components/GoogleLoginScreen';
 import { SentEmailsModal } from './components/SentEmailsModal';
-import {
-  initGmailAuth,
-  signInWithGmail,
-  signOutGmail,
-} from './utils/gmailClient';
+import { initGmailAuth, signOutGmail } from './utils/gmailClient';
 import { parseQuoteWithAI, readQuoteFile } from './utils/quoteAttachment';
+
+// Tipo local que substitui firebase/auth User
+interface SessionUser {
+  id: string;
+  displayName?: string | null;
+  emails?: Array<{ value?: string }>;
+  photos?: Array<{ value?: string }>;
+  email?: string;
+}
+
+function getUserEmail(user: SessionUser): string {
+  return (
+    user.email ||
+    (Array.isArray(user.emails) && user.emails[0]?.value) ||
+    ''
+  );
+}
 
 function getAccountKeys(accountKey: string) {
   const safeKey = accountKey.replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -66,7 +78,7 @@ function loadAccountBundle(accountKey: string): {
 
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
-  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authUser, setAuthUser] = useState<SessionUser | null>(null);
   const [isSwitchingAccount, setIsSwitchingAccount] = useState(false);
   const [loadedAccountUid, setLoadedAccountUid] = useState<string | null>(null);
 
@@ -126,13 +138,13 @@ export default function App() {
     }, 4500);
   };
 
-  const resetUiForAccount = (user: User) => {
-    const bundle = loadAccountBundle(user.uid);
+  const resetUiForAccount = (user: SessionUser) => {
+    const bundle = loadAccountBundle(user.id);
     setOrders(bundle.orders);
     setSuppliers(bundle.suppliers);
     setStores(bundle.stores);
     setSentEmails(bundle.sentEmails);
-    setLoadedAccountUid(user.uid);
+    setLoadedAccountUid(user.id);
 
     setActiveTab('pedidos');
     setMobileMenuOpen(false);
@@ -147,10 +159,35 @@ export default function App() {
     setConfirmDelete(null);
   };
 
+  // Verifica a sessão no backend (Passport) ao carregar
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/user');
+        if (cancelled) return;
+        if (res.ok) {
+          const user = (await res.json()) as SessionUser;
+          setAuthUser(user);
+        } else {
+          setAuthUser(null);
+        }
+      } catch {
+        if (!cancelled) setAuthUser(null);
+      } finally {
+        if (!cancelled) setAuthReady(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Listen para Gmail token (funciona sem Firebase; só lê a sessão)
   useEffect(() => {
     return initGmailAuth((user) => {
-      setAuthUser(user);
-      setAuthReady(true);
+      // não faz nada com Firebase; mantém compatibilidade
+      setAuthUser(user as unknown as SessionUser);
     });
   }, []);
 
@@ -163,15 +200,15 @@ export default function App() {
       setSentEmails([]);
       return;
     }
-    if (loadedAccountUid !== authUser.uid) {
+    if (loadedAccountUid !== authUser.id) {
       resetUiForAccount(authUser);
     }
   }, [authUser, loadedAccountUid]);
 
   useEffect(() => {
-    if (!authUser || loadedAccountUid !== authUser.uid) return;
+    if (!authUser || loadedAccountUid !== authUser.id) return;
     try {
-      const keys = getAccountKeys(authUser.uid);
+      const keys = getAccountKeys(authUser.id);
       localStorage.setItem(keys.orders, JSON.stringify(orders));
     } catch {
       // Ignore quota errors
@@ -179,9 +216,9 @@ export default function App() {
   }, [orders, authUser, loadedAccountUid]);
 
   useEffect(() => {
-    if (!authUser || loadedAccountUid !== authUser.uid) return;
+    if (!authUser || loadedAccountUid !== authUser.id) return;
     try {
-      const keys = getAccountKeys(authUser.uid);
+      const keys = getAccountKeys(authUser.id);
       localStorage.setItem(keys.suppliers, JSON.stringify(suppliers));
     } catch {
       // Ignore quota errors
@@ -189,9 +226,9 @@ export default function App() {
   }, [suppliers, authUser, loadedAccountUid]);
 
   useEffect(() => {
-    if (!authUser || loadedAccountUid !== authUser.uid) return;
+    if (!authUser || loadedAccountUid !== authUser.id) return;
     try {
-      const keys = getAccountKeys(authUser.uid);
+      const keys = getAccountKeys(authUser.id);
       localStorage.setItem(keys.stores, JSON.stringify(stores));
     } catch {
       // Ignore quota errors
@@ -199,9 +236,9 @@ export default function App() {
   }, [stores, authUser, loadedAccountUid]);
 
   useEffect(() => {
-    if (!authUser || loadedAccountUid !== authUser.uid) return;
+    if (!authUser || loadedAccountUid !== authUser.id) return;
     try {
-      const keys = getAccountKeys(authUser.uid);
+      const keys = getAccountKeys(authUser.id);
       localStorage.setItem(keys.sentEmails, JSON.stringify(sentEmails));
     } catch {
       // Ignore quota errors
@@ -211,19 +248,15 @@ export default function App() {
   const handleSwitchAccount = async () => {
     setIsSwitchingAccount(true);
     try {
-      const { user } = await signInWithGmail({ forceAccountSelect: true });
-      setAuthUser(user);
-      resetUiForAccount(user);
-      showStatusSuccess(
-        `Conta alternada para ${user.email || 'usuário Google'}. Controle de pedidos carregado.`
-      );
+      // Passport não retorna token aqui; forçamos refresh de sessão após login
+      // Redireciona para o Google com seleção de conta
+      window.location.href = '/auth/google';
     } catch (err) {
       showStatusWarning(
         err instanceof Error
           ? err.message
           : 'Não foi possível alternar a conta Google.'
       );
-    } finally {
       setIsSwitchingAccount(false);
     }
   };
@@ -233,13 +266,15 @@ export default function App() {
     setAuthUser(null);
     setLoadedAccountUid(null);
     setStatusToast(null);
+    // Redireciona para o logout do backend
+    window.location.href = '/auth/logout';
   };
 
   const handleRecordSentEmail = (
     payload: GmailSentPayload,
     tipoEnvio: 'pedido' | 'emergencial'
   ) => {
-    const sender = payload.senderEmail || authUser?.email || '';
+    const sender = payload.senderEmail || getUserEmail(authUser) || '';
     const record: SentEmailRecord = {
       id: `mail-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       gmailMessageId: payload.gmailMessageId,
@@ -498,17 +533,17 @@ export default function App() {
     return (
       <GoogleLoginScreen
         onSignedIn={(user) => {
-          setAuthUser(user);
-          resetUiForAccount(user);
+          setAuthUser(user as unknown as SessionUser);
+          resetUiForAccount(user as unknown as SessionUser);
           showStatusSuccess(
-            `Conectado como ${user.email || 'usuário Google'}.`
+            `Conectado como ${getUserEmail(user as unknown as SessionUser) || 'usuário Google'}.`
           );
         }}
       />
     );
   }
 
-  const activeUserEmail = authUser.email || authUser.uid;
+  const activeUserEmail = getUserEmail(authUser) || authUser.id;
 
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
@@ -666,6 +701,7 @@ export default function App() {
             ? orders.find((o) => o.id === gmailOrder.id) || gmailOrder
             : null
         }
+        senderEmail={activeUserEmail}
         onClose={() => setGmailOrder(null)}
         onAttachQuote={(orderId, attachment) =>
           handleUpdateOrcamento(orderId, attachment)
@@ -746,3 +782,4 @@ export default function App() {
     </div>
   );
 }
+
