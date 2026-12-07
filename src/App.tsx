@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { User } from 'firebase/auth';
 import {
-  INITIAL_ORDERS,
   INITIAL_SUPPLIERS,
   SUPPLIERS_FROM_SHEET,
 } from './data/initialData';
@@ -11,6 +11,7 @@ import {
   OrderStatus,
   PurchaseOrder,
   QuoteAttachment,
+  SentEmailRecord,
   Store,
   Supplier,
 } from './types';
@@ -22,35 +23,42 @@ import { ReportsView } from './components/ReportsView';
 import { InitialQuoteDraft, OrderFormModal } from './components/OrderFormModal';
 import { SupplierModal } from './components/SupplierModal';
 import { OrderReportModal } from './components/OrderReportModal';
-import { GmailSendModal } from './components/GmailSendModal';
-import { DEFAULT_RECIPIENT_EMAIL, initGmailAuth } from './utils/gmailClient';
+import { GmailSendModal, GmailSentPayload } from './components/GmailSendModal';
+import { GoogleLoginScreen } from './components/GoogleLoginScreen';
+import { SentEmailsModal } from './components/SentEmailsModal';
+import {
+  initGmailAuth,
+  signInWithGmail,
+  signOutGmail,
+} from './utils/gmailClient';
 import { parseQuoteWithAI, readQuoteFile } from './utils/quoteAttachment';
 
-const STORAGE_KEYS = {
-  orders: 'pedidos_internos_orders_v2',
-  suppliers: 'pedidos_internos_suppliers_v2',
-  stores: 'pedidos_internos_stores_v1',
-  sheetSeeded: 'pedidos_internos_sheet_suppliers_seeded_v1',
-};
+function getAccountKeys(accountKey: string) {
+  const safeKey = accountKey.replace(/[^a-zA-Z0-9_-]/g, '_');
+  return {
+    orders: `pedidos_stz_orders_v1_${safeKey}`,
+    suppliers: `pedidos_stz_suppliers_v1_${safeKey}`,
+    stores: `pedidos_stz_stores_v1_${safeKey}`,
+    sentEmails: `pedidos_stz_sent_emails_v1_${safeKey}`,
+    sheetSeeded: `pedidos_stz_sheet_seeded_v1_${safeKey}`,
+  };
+}
 
 function loadFromStorage<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return fallback;
-    const parsed = JSON.parse(raw);
-    return parsed as T;
+    return JSON.parse(raw) as T;
   } catch {
     return fallback;
   }
 }
 
-function loadSuppliersWithSheetSeed(): Supplier[] {
-  const existing = loadFromStorage<Supplier[]>(
-    STORAGE_KEYS.suppliers,
-    INITIAL_SUPPLIERS
-  );
+function loadSuppliersForAccount(accountKey: string): Supplier[] {
+  const keys = getAccountKeys(accountKey);
+  const existing = loadFromStorage<Supplier[]>(keys.suppliers, INITIAL_SUPPLIERS);
   try {
-    if (localStorage.getItem(STORAGE_KEYS.sheetSeeded) === '1') {
+    if (localStorage.getItem(keys.sheetSeeded) === '1') {
       return existing;
     }
     const existingCnpjs = new Set(
@@ -59,24 +67,41 @@ function loadSuppliersWithSheetSeed(): Supplier[] {
     const missing = SUPPLIERS_FROM_SHEET.filter(
       (s) => !existingCnpjs.has(s.cnpj.replace(/\D/g, ''))
     );
-    localStorage.setItem(STORAGE_KEYS.sheetSeeded, '1');
+    localStorage.setItem(keys.sheetSeeded, '1');
     return missing.length > 0 ? [...missing, ...existing] : existing;
   } catch {
     return existing;
   }
 }
 
+function loadAccountBundle(accountKey: string): {
+  orders: PurchaseOrder[];
+  suppliers: Supplier[];
+  stores: Store[];
+  sentEmails: SentEmailRecord[];
+} {
+  const keys = getAccountKeys(accountKey);
+  return {
+    orders: loadFromStorage<PurchaseOrder[]>(keys.orders, []),
+    suppliers: loadSuppliersForAccount(accountKey),
+    stores: loadFromStorage<Store[]>(keys.stores, INITIAL_STORES),
+    sentEmails: loadFromStorage<SentEmailRecord[]>(keys.sentEmails, []),
+  };
+}
+
 export default function App() {
+  const [authReady, setAuthReady] = useState(false);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [isSwitchingAccount, setIsSwitchingAccount] = useState(false);
+  const [loadedAccountUid, setLoadedAccountUid] = useState<string | null>(null);
+
   const [activeTab, setActiveTab] = useState<ActiveTab>('pedidos');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const [orders, setOrders] = useState<PurchaseOrder[]>(() =>
-    loadFromStorage(STORAGE_KEYS.orders, INITIAL_ORDERS)
-  );
-  const [suppliers, setSuppliers] = useState<Supplier[]>(loadSuppliersWithSheetSeed);
-  const [stores, setStores] = useState<Store[]>(() =>
-    loadFromStorage(STORAGE_KEYS.stores, INITIAL_STORES)
-  );
+  const [orders, setOrders] = useState<PurchaseOrder[]>([]);
+  const [suppliers, setSuppliers] = useState<Supplier[]>(INITIAL_SUPPLIERS);
+  const [stores, setStores] = useState<Store[]>(INITIAL_STORES);
+  const [sentEmails, setSentEmails] = useState<SentEmailRecord[]>([]);
 
   // Modals state
   const [orderModalOpen, setOrderModalOpen] = useState(false);
@@ -93,6 +118,7 @@ export default function App() {
 
   const [reportOrder, setReportOrder] = useState<PurchaseOrder | null>(null);
   const [gmailOrder, setGmailOrder] = useState<PurchaseOrder | null>(null);
+  const [sentEmailsModalOpen, setSentEmailsModalOpen] = useState(false);
 
   const [confirmDelete, setConfirmDelete] = useState<{
     type: 'order' | 'supplier';
@@ -125,33 +151,137 @@ export default function App() {
     }, 4500);
   };
 
+  const resetUiForAccount = (user: User) => {
+    const bundle = loadAccountBundle(user.uid);
+    setOrders(bundle.orders);
+    setSuppliers(bundle.suppliers);
+    setStores(bundle.stores);
+    setSentEmails(bundle.sentEmails);
+    setLoadedAccountUid(user.uid);
+
+    setActiveTab('pedidos');
+    setMobileMenuOpen(false);
+    setOrderModalOpen(false);
+    setEditingOrder(null);
+    setInitialQuoteDraft(null);
+    setSupplierModalOpen(false);
+    setEditingSupplier(null);
+    setReportOrder(null);
+    setGmailOrder(null);
+    setSentEmailsModalOpen(false);
+    setConfirmDelete(null);
+  };
+
   useEffect(() => {
-    return initGmailAuth();
+    return initGmailAuth((user) => {
+      setAuthUser(user);
+      setAuthReady(true);
+    });
   }, []);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.orders, JSON.stringify(orders));
-    } catch {
-      // Ignore quota errors
+    if (!authUser) {
+      setLoadedAccountUid(null);
+      setOrders([]);
+      setSuppliers(INITIAL_SUPPLIERS);
+      setStores(INITIAL_STORES);
+      setSentEmails([]);
+      return;
     }
-  }, [orders]);
+    if (loadedAccountUid !== authUser.uid) {
+      resetUiForAccount(authUser);
+    }
+  }, [authUser, loadedAccountUid]);
 
   useEffect(() => {
+    if (!authUser || loadedAccountUid !== authUser.uid) return;
     try {
-      localStorage.setItem(STORAGE_KEYS.suppliers, JSON.stringify(suppliers));
+      const keys = getAccountKeys(authUser.uid);
+      localStorage.setItem(keys.orders, JSON.stringify(orders));
     } catch {
       // Ignore quota errors
     }
-  }, [suppliers]);
+  }, [orders, authUser, loadedAccountUid]);
 
   useEffect(() => {
+    if (!authUser || loadedAccountUid !== authUser.uid) return;
     try {
-      localStorage.setItem(STORAGE_KEYS.stores, JSON.stringify(stores));
+      const keys = getAccountKeys(authUser.uid);
+      localStorage.setItem(keys.suppliers, JSON.stringify(suppliers));
     } catch {
       // Ignore quota errors
     }
-  }, [stores]);
+  }, [suppliers, authUser, loadedAccountUid]);
+
+  useEffect(() => {
+    if (!authUser || loadedAccountUid !== authUser.uid) return;
+    try {
+      const keys = getAccountKeys(authUser.uid);
+      localStorage.setItem(keys.stores, JSON.stringify(stores));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [stores, authUser, loadedAccountUid]);
+
+  useEffect(() => {
+    if (!authUser || loadedAccountUid !== authUser.uid) return;
+    try {
+      const keys = getAccountKeys(authUser.uid);
+      localStorage.setItem(keys.sentEmails, JSON.stringify(sentEmails));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [sentEmails, authUser, loadedAccountUid]);
+
+  const handleSwitchAccount = async () => {
+    setIsSwitchingAccount(true);
+    try {
+      const { user } = await signInWithGmail({ forceAccountSelect: true });
+      setAuthUser(user);
+      resetUiForAccount(user);
+      showStatusSuccess(
+        `Conta alternada para ${user.email || 'usuário Google'}. Controle de pedidos carregado.`
+      );
+    } catch (err) {
+      showStatusWarning(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível alternar a conta Google.'
+      );
+    } finally {
+      setIsSwitchingAccount(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOutGmail();
+    setAuthUser(null);
+    setLoadedAccountUid(null);
+    setStatusToast(null);
+  };
+
+  const handleRecordSentEmail = (
+    payload: GmailSentPayload,
+    tipoEnvio: 'pedido' | 'emergencial'
+  ) => {
+    const sender = payload.senderEmail || authUser?.email || '';
+    const record: SentEmailRecord = {
+      id: `mail-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      gmailMessageId: payload.gmailMessageId,
+      orderId: payload.order.id,
+      loja: payload.order.loja,
+      chamado: payload.order.chamado || undefined,
+      classificacao: payload.order.classificacao,
+      tipoEnvio,
+      senderEmail: sender,
+      recipientEmail: payload.recipientEmail,
+      recipientName: payload.recipientName,
+      subject: payload.subject,
+      attachmentNames: payload.attachmentNames,
+      sentAt: new Date().toISOString(),
+    };
+    setSentEmails((prev) => [record, ...prev]);
+  };
 
   // Handlers: Orders
   const handleOpenNewOrder = () => {
@@ -379,6 +509,32 @@ export default function App() {
     setConfirmDelete(null);
   };
 
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="text-sm text-slate-600 font-medium">
+          Carregando acesso...
+        </div>
+      </div>
+    );
+  }
+
+  if (!authUser) {
+    return (
+      <GoogleLoginScreen
+        onSignedIn={(user) => {
+          setAuthUser(user);
+          resetUiForAccount(user);
+          showStatusSuccess(
+            `Conectado como ${user.email || 'usuário Google'}.`
+          );
+        }}
+      />
+    );
+  }
+
+  const activeUserEmail = authUser.email || authUser.uid;
+
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
       <Sidebar
@@ -389,6 +545,9 @@ export default function App() {
           suppliers: suppliers.length,
           stores: stores.length,
         }}
+        userEmail={activeUserEmail}
+        onSwitchAccount={() => void handleSwitchAccount()}
+        onSignOut={() => void handleSignOut()}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
@@ -396,7 +555,12 @@ export default function App() {
       <div className="flex-1 flex flex-col min-w-0">
         <TopBar
           activeTab={activeTab}
+          userEmail={activeUserEmail}
+          sentEmailCount={sentEmails.length}
+          isSwitchingAccount={isSwitchingAccount}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          onOpenSentEmails={() => setSentEmailsModalOpen(true)}
+          onSwitchAccount={() => void handleSwitchAccount()}
           onNewOrder={handleOpenNewOrder}
         />
 
@@ -404,6 +568,8 @@ export default function App() {
           {activeTab === 'pedidos' && (
             <OrdersView
               orders={orders}
+              sentEmails={sentEmails}
+              userEmail={activeUserEmail}
               onNewOrder={handleOpenNewOrder}
               onStartFromQuote={handleStartOrderFromQuote}
               isParsingNewQuote={isParsingNewQuote}
@@ -427,6 +593,7 @@ export default function App() {
               }}
               onViewReport={(order) => setReportOrder(order)}
               onSendGmail={(order) => setGmailOrder(order)}
+              onOpenSentEmails={() => setSentEmailsModalOpen(true)}
               onChangeStatus={handleChangeOrderStatus}
               onUpdateOrdemCompra={handleUpdateOrdemCompra}
               onUpdateOrcamento={handleUpdateOrcamento}
@@ -463,6 +630,7 @@ export default function App() {
               onUpdateChamado={handleUpdateChamado}
               onUpdateOrcamento={handleUpdateOrcamento}
               onChangeStatus={handleChangeOrderStatus}
+              onRecordSentEmail={handleRecordSentEmail}
               onNotifyError={showStatusWarning}
               onNotifySuccess={showStatusSuccess}
             />
@@ -511,6 +679,7 @@ export default function App() {
         onUpdateChamado={handleUpdateChamado}
         onUpdateOrcamento={handleUpdateOrcamento}
         onChangeStatus={handleChangeOrderStatus}
+        onRecordSentEmail={handleRecordSentEmail}
         onNotifyError={showStatusWarning}
         onNotifySuccess={showStatusSuccess}
       />
@@ -526,14 +695,23 @@ export default function App() {
         onAttachQuote={(orderId, attachment) =>
           handleUpdateOrcamento(orderId, attachment)
         }
-        onEmailSent={(sentOrder) => {
-          handleChangeOrderStatus(sentOrder.id, 'Aberto', {
+        onEmailSent={(payload) => {
+          handleRecordSentEmail(payload, 'pedido');
+          handleChangeOrderStatus(payload.order.id, 'Aberto', {
             bypassChamadoCheck: true,
           });
           showStatusSuccess(
-            `E-mail enviado para ${DEFAULT_RECIPIENT_EMAIL} e situação alterada para "Aberto".`
+            `E-mail enviado por ${payload.senderEmail} para ${payload.recipientEmail} e situação alterada para "Aberto".`
           );
         }}
+      />
+
+      {/* Sent Emails Indexed History Modal */}
+      <SentEmailsModal
+        open={sentEmailsModalOpen}
+        userEmail={activeUserEmail}
+        sentEmails={sentEmails}
+        onClose={() => setSentEmailsModalOpen(false)}
       />
 
       {/* Delete Confirmation Dialog */}
@@ -565,6 +743,7 @@ export default function App() {
           </div>
         </div>
       )}
+
       {/* Status Validation / Confirmation Toast */}
       {statusToast && (
         <div

@@ -33,11 +33,21 @@ import {
   readQuoteFile,
 } from '../utils/quoteAttachment';
 
+export interface GmailSentPayload {
+  order: PurchaseOrder;
+  gmailMessageId: string;
+  senderEmail: string;
+  recipientEmail: string;
+  recipientName: string;
+  subject: string;
+  attachmentNames: string[];
+}
+
 interface GmailSendModalProps {
   order: PurchaseOrder | null;
   onClose: () => void;
   onAttachQuote: (orderId: string, attachment: QuoteAttachment) => void;
-  onEmailSent: (order: PurchaseOrder) => void;
+  onEmailSent: (payload: GmailSentPayload) => void;
 }
 
 export function GmailSendModal({
@@ -85,17 +95,19 @@ export function GmailSendModal({
 
   if (!order) return null;
 
-  const handleGoogleSignIn = async (forceAccountSelect = false): Promise<string | null> => {
+  const handleGoogleSignIn = async (forceAccountSelect = false): Promise<{ user: User; accessToken: string } | null> => {
     setError('');
     setIsLoggingIn(true);
     try {
       const { user, accessToken } = await signInWithGmail({
-        loginHint: authUser?.email || PREFERRED_SENDER_EMAIL,
+        loginHint: forceAccountSelect
+          ? undefined
+          : authUser?.email || PREFERRED_SENDER_EMAIL,
         forceAccountSelect,
       });
       setAuthUser(user);
       setHasToken(true);
-      return accessToken;
+      return { user, accessToken };
     } catch (err) {
       setError(
         err instanceof Error
@@ -173,9 +185,12 @@ export function GmailSendModal({
     }
 
     let token = await getGmailAccessToken();
+    let activeEmail = authUser?.email || PREFERRED_SENDER_EMAIL;
     if (!token) {
-      token = await handleGoogleSignIn();
-      if (!token) return;
+      const signedIn = await handleGoogleSignIn();
+      if (!signedIn) return;
+      token = signedIn.accessToken;
+      activeEmail = signedIn.user.email || activeEmail;
     }
 
     const allAttachments: QuoteAttachment[] = [
@@ -185,7 +200,7 @@ export function GmailSendModal({
 
     setIsSending(true);
     try {
-      await sendOrderEmailViaGmail({
+      const sentResult = await sendOrderEmailViaGmail({
         accessToken: token,
         toEmail: DEFAULT_RECIPIENT_EMAIL,
         toName: DEFAULT_RECIPIENT_NAME,
@@ -193,7 +208,15 @@ export function GmailSendModal({
         body,
         attachments: allAttachments,
       });
-      onEmailSent(order);
+      onEmailSent({
+        order,
+        gmailMessageId: sentResult.id,
+        senderEmail: activeEmail,
+        recipientEmail: DEFAULT_RECIPIENT_EMAIL,
+        recipientName: DEFAULT_RECIPIENT_NAME,
+        subject: subject.trim(),
+        attachmentNames: allAttachments.map((a) => a.nome),
+      });
       onClose();
     } catch (err) {
       const message =

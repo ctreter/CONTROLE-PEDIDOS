@@ -1,8 +1,11 @@
 import React from 'react';
 import {
+  ArrowLeftRight,
   Building2,
   ClipboardList,
   FileBarChart2,
+  LogOut,
+  Mail,
   Menu,
   Store as StoreIcon,
   X,
@@ -17,6 +20,9 @@ interface SidebarProps {
     suppliers: number;
     stores: number;
   };
+  userEmail: string;
+  onSwitchAccount: () => void;
+  onSignOut: () => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -36,6 +42,9 @@ export function Sidebar({
   activeTab,
   onSelectTab,
   counts,
+  userEmail,
+  onSwitchAccount,
+  onSignOut,
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
@@ -50,8 +59,8 @@ export function Sidebar({
     <div className="flex h-full flex-col justify-between bg-white border-r border-slate-200">
       <div>
         <div className="flex h-16 items-center justify-between px-5 border-b border-slate-200">
-          <span className="font-display text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-            CONTROLE DE PEDIDOS
+          <span className="font-display text-[15px] font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+            CONTROLE DE PEDIDOS STZ
           </span>
           <button
             type="button"
@@ -105,11 +114,44 @@ export function Sidebar({
         </nav>
       </div>
 
-      <div className="px-5 py-4 border-t border-slate-200 text-xs text-slate-500">
-        <p className="font-medium text-slate-700">Base integrada</p>
-        <p className="mt-0.5 tabular-nums">
-          {counts.stores} lojas · {counts.suppliers} fornecedores
-        </p>
+      <div className="px-4 py-4 border-t border-slate-200 text-xs text-slate-500 space-y-3">
+        <div>
+          <p className="font-medium text-slate-700">Base integrada</p>
+          <p className="mt-0.5 tabular-nums">
+            {counts.stores} lojas · {counts.suppliers} fornecedores
+          </p>
+        </div>
+
+        <div className="pt-3 border-t border-slate-200 space-y-2">
+          <div className="min-w-0">
+            <span className="block text-[11px] text-slate-400">Conta Google ativa</span>
+            <span
+              className="block font-mono text-[11px] font-semibold text-slate-800 truncate"
+              title={userEmail}
+            >
+              {userEmail}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onSwitchAccount}
+              className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md cursor-pointer whitespace-nowrap"
+            >
+              <ArrowLeftRight className="h-3 w-3 shrink-0" />
+              Alternar Conta
+            </button>
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-md cursor-pointer"
+              title="Sair desta conta Google"
+            >
+              <LogOut className="h-3 w-3 shrink-0" />
+              Sair
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -140,18 +182,32 @@ export function Sidebar({
 
 interface TopBarProps {
   activeTab: ActiveTab;
+  userEmail: string;
+  sentEmailCount: number;
+  isSwitchingAccount?: boolean;
   onOpenMobileMenu: () => void;
+  onOpenSentEmails: () => void;
+  onSwitchAccount: () => void;
   onNewOrder: () => void;
 }
 
 const TAB_TITLES: Record<ActiveTab, { section: string; page: string }> = {
-  pedidos: { section: 'Compras', page: 'Controle de Pedidos' },
+  pedidos: { section: 'Compras', page: 'CONTROLE DE PEDIDOS STZ' },
   fornecedores: { section: 'Cadastros', page: 'Fornecedores' },
   lojas: { section: 'Cadastros', page: 'Base de Lojas' },
   relatorios: { section: 'Documentos', page: 'Relatórios Finais' },
 };
 
-export function TopBar({ activeTab, onOpenMobileMenu, onNewOrder }: TopBarProps) {
+export function TopBar({
+  activeTab,
+  userEmail,
+  sentEmailCount,
+  isSwitchingAccount = false,
+  onOpenMobileMenu,
+  onOpenSentEmails,
+  onSwitchAccount,
+  onNewOrder,
+}: TopBarProps) {
   const { section, page } = TAB_TITLES[activeTab];
 
   return (
@@ -179,13 +235,36 @@ export function TopBar({ activeTab, onOpenMobileMenu, onNewOrder }: TopBarProps)
         </nav>
       </div>
 
-      <button
-        type="button"
-        onClick={onNewOrder}
-        className="px-4 py-2 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
-      >
-        Novo Pedido
-      </button>
+      <div className="flex items-center gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={onOpenSentEmails}
+          className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap cursor-pointer"
+          title={`E-mails enviados e indexados para ${userEmail}`}
+        >
+          <Mail className="h-3.5 w-3.5 text-slate-500" />
+          E-mails Enviados ({sentEmailCount})
+        </button>
+
+        <button
+          type="button"
+          onClick={onSwitchAccount}
+          disabled={isSwitchingAccount}
+          className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 hover:bg-slate-100 rounded-lg whitespace-nowrap cursor-pointer disabled:opacity-50"
+          title={`Conectado como ${userEmail}. Clique para alternar de conta Google`}
+        >
+          <span className="font-mono truncate max-w-[170px]">{userEmail}</span>
+          <ArrowLeftRight className="h-3.5 w-3.5 text-blue-700 shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onNewOrder}
+          className="px-4 py-2 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+        >
+          Novo Pedido
+        </button>
+      </div>
     </header>
   );
 }

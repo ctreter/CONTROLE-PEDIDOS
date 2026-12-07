@@ -14,7 +14,7 @@ import { PurchaseOrder, QuoteAttachment } from '../types';
 import { formatCurrencyBRL } from './formatters';
 
 export const GMAIL_SCOPES = ['https://www.googleapis.com/auth/gmail.send'];
-export const PREFERRED_SENDER_EMAIL = 'cesar.treter@stz.com.br';
+export const PREFERRED_SENDER_EMAIL = 'ctreter@gmail.com';
 export const DEFAULT_RECIPIENT_NAME = 'JOSE MASCARENHAS';
 export const DEFAULT_RECIPIENT_EMAIL = 'jose.mascarenhas@stz.com.br';
 export const APPROVAL_RECIPIENT_NAME = 'FELIPE ARAUJO';
@@ -120,18 +120,25 @@ export async function signInWithGmail(options?: {
   }
 
   const currentUser = auth.currentUser;
-  const loginHint =
-    options?.loginHint || currentUser?.email || PREFERRED_SENDER_EMAIL;
+  const targetHint = options?.forceAccountSelect
+    ? options?.loginHint
+    : options?.loginHint || currentUser?.email || PREFERRED_SENDER_EMAIL;
+
+  const isSameAsCurrent =
+    Boolean(currentUser?.email) &&
+    Boolean(targetHint) &&
+    currentUser!.email!.toLowerCase() === targetHint!.toLowerCase();
 
   const provider = new GoogleAuthProvider();
   for (const scope of GMAIL_SCOPES) {
     provider.addScope(scope);
   }
 
-  const customParams: Record<string, string> = {
-    login_hint: loginHint,
-  };
-  if (options?.forceAccountSelect) {
+  const customParams: Record<string, string> = {};
+  if (targetHint) {
+    customParams.login_hint = targetHint;
+  }
+  if (options?.forceAccountSelect || (currentUser && !isSameAsCurrent)) {
     customParams.prompt = 'select_account';
   }
   provider.setCustomParameters(customParams);
@@ -139,7 +146,7 @@ export async function signInWithGmail(options?: {
   try {
     isSigningIn = true;
     const result =
-      currentUser && !options?.forceAccountSelect
+      currentUser && isSameAsCurrent && !options?.forceAccountSelect
         ? await reauthenticateWithPopup(currentUser, provider)
         : await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);

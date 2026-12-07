@@ -77,3 +77,19 @@ export function isChamadoOptionalClassification(classificacao?: string): boolean
     upper.includes('EMERG')
   );
 }
+
+export interface SentEmailRecord {
+  id: string;
+  gmailMessageId: string;
+  orderId: string;
+  loja: string;
+  chamado?: string;
+  classificacao: string;
+  tipoEnvio: 'pedido' | 'emergencial';
+  senderEmail: string;
+  recipientEmail: string;
+  recipientName: string;
+  subject: string;
+  attachmentNames: string[];
+  sentAt: string;
+}

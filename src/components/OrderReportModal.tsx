@@ -39,7 +39,7 @@ import {
   readQuoteFile,
 } from '../utils/quoteAttachment';
 import { EmergencyFormModal } from './EmergencyFormModal';
-import { GmailSendModal } from './GmailSendModal';
+import { GmailSendModal, GmailSentPayload } from './GmailSendModal';
 import { OrderReportDocument } from './OrderReportDocument';
 import { PdfPreviewModal } from './PdfPreviewModal';
 import { WhatsAppShareModal } from './WhatsAppShareModal';
@@ -56,6 +56,10 @@ interface OrderReportModalProps {
     orderId: string,
     status: OrderStatus,
     options?: { bypassChamadoCheck?: boolean }
+  ) => void;
+  onRecordSentEmail?: (
+    payload: GmailSentPayload,
+    tipoEnvio: 'pedido' | 'emergencial'
   ) => void;
   onNotifyError: (message: string) => void;
   onNotifySuccess?: (message: string) => void;
@@ -81,6 +85,7 @@ export function OrderReportModal({
   onUpdateChamado,
   onUpdateOrcamento,
   onChangeStatus,
+  onRecordSentEmail,
   onNotifyError,
   onNotifySuccess,
 }: OrderReportModalProps) {
@@ -423,10 +428,13 @@ export function OrderReportModal({
         onAttachQuote={(orderId, attachment) =>
           onUpdateOrcamento(orderId, attachment)
         }
-        onEmailSent={(sentOrder) => {
-          onChangeStatus(sentOrder.id, 'Aberto', { bypassChamadoCheck: true });
+        onEmailSent={(payload) => {
+          onRecordSentEmail?.(payload, 'pedido');
+          onChangeStatus(payload.order.id, 'Aberto', {
+            bypassChamadoCheck: true,
+          });
           onNotifySuccess?.(
-            `E-mail da Loja ${sentOrder.loja} enviado e situação alterada para "Aberto".`
+            `E-mail da Loja ${payload.order.loja} enviado por ${payload.senderEmail} e situação alterada para "Aberto".`
           );
         }}
       />
@@ -438,10 +446,13 @@ export function OrderReportModal({
         onAttachQuote={(orderId, attachment) =>
           onUpdateOrcamento(orderId, attachment)
         }
-        onSent={(sentOrder) => {
-          onChangeStatus(sentOrder.id, 'Aberto', { bypassChamadoCheck: true });
+        onSent={(payload) => {
+          onRecordSentEmail?.(payload, 'emergencial');
+          onChangeStatus(payload.order.id, 'Aberto', {
+            bypassChamadoCheck: true,
+          });
           onNotifySuccess?.(
-            `Formulário emergencial da Loja ${sentOrder.loja} enviado para felipe.araujo@stz.com.br e situação alterada para "Aberto".`
+            `Formulário emergencial da Loja ${payload.order.loja} enviado por ${payload.senderEmail} e situação alterada para "Aberto".`
           );
         }}
       />

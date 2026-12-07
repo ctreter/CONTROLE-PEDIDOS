@@ -38,12 +38,14 @@ import {
   readQuoteFile,
 } from '../utils/quoteAttachment';
 
+import { GmailSentPayload } from './GmailSendModal';
+
 interface EmergencyFormModalProps {
   order: PurchaseOrder | null;
   supplier?: Supplier;
   onClose: () => void;
   onAttachQuote: (orderId: string, attachment: QuoteAttachment) => void;
-  onSent?: (order: PurchaseOrder) => void;
+  onSent?: (payload: GmailSentPayload) => void;
 }
 
 const GROUP_COMPANIES = [
@@ -117,17 +119,19 @@ export function EmergencyFormModal({
 
   const handleGoogleSignIn = async (
     forceAccountSelect = false
-  ): Promise<string | null> => {
+  ): Promise<{ user: User; accessToken: string } | null> => {
     setError('');
     setIsLoggingIn(true);
     try {
       const { user, accessToken } = await signInWithGmail({
-        loginHint: authUser?.email || PREFERRED_SENDER_EMAIL,
+        loginHint: forceAccountSelect
+          ? undefined
+          : authUser?.email || PREFERRED_SENDER_EMAIL,
         forceAccountSelect,
       });
       setAuthUser(user);
       setHasToken(true);
-      return accessToken;
+      return { user, accessToken };
     } catch (err) {
       setError(
         err instanceof Error
@@ -209,9 +213,12 @@ export function EmergencyFormModal({
     }
 
     let token = await getGmailAccessToken();
+    let activeEmail = authUser?.email || PREFERRED_SENDER_EMAIL;
     if (!token) {
-      token = await handleGoogleSignIn(false);
-      if (!token) return;
+      const signedIn = await handleGoogleSignIn(false);
+      if (!signedIn) return;
+      token = signedIn.accessToken;
+      activeEmail = signedIn.user.email || activeEmail;
     }
 
     const allAttachments: QuoteAttachment[] = [
@@ -226,7 +233,7 @@ export function EmergencyFormModal({
 
     setIsSending(true);
     try {
-      await sendOrderEmailViaGmail({
+      const sentResult = await sendOrderEmailViaGmail({
         accessToken: token,
         toEmail: APPROVAL_RECIPIENT_EMAIL,
         toName: APPROVAL_RECIPIENT_NAME,
@@ -236,7 +243,15 @@ export function EmergencyFormModal({
         attachments: allAttachments,
       });
       if (onSent) {
-        onSent(order);
+        onSent({
+          order,
+          gmailMessageId: sentResult.id,
+          senderEmail: activeEmail,
+          recipientEmail: APPROVAL_RECIPIENT_EMAIL,
+          recipientName: APPROVAL_RECIPIENT_NAME,
+          subject: subject.trim(),
+          attachmentNames: allAttachments.map((a) => a.nome),
+        });
       }
       onClose();
     } catch (err) {

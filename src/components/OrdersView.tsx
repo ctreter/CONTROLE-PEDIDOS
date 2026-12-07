@@ -19,6 +19,7 @@ import {
   OrderStatus,
   PurchaseOrder,
   QuoteAttachment,
+  SentEmailRecord,
 } from '../types';
 import {
   exportOrdersToCsv,
@@ -36,6 +37,8 @@ import { SyncedBottomScrollbar } from './SyncedBottomScrollbar';
 
 interface OrdersViewProps {
   orders: PurchaseOrder[];
+  sentEmails: SentEmailRecord[];
+  userEmail: string;
   onNewOrder: () => void;
   onStartFromQuote: (file: File) => void;
   isParsingNewQuote?: boolean;
@@ -44,6 +47,7 @@ interface OrdersViewProps {
   onDeleteOrder: (id: string) => void;
   onViewReport: (order: PurchaseOrder) => void;
   onSendGmail: (order: PurchaseOrder) => void;
+  onOpenSentEmails: () => void;
   onChangeStatus: (id: string, status: OrderStatus) => void;
   onUpdateOrdemCompra: (id: string, ordemCompra: string) => void;
   onUpdateOrcamento: (id: string, attachment?: QuoteAttachment) => void;
@@ -100,6 +104,8 @@ function getStatusRowClass(status: OrderStatus): string {
 
 export function OrdersView({
   orders,
+  sentEmails,
+  userEmail,
   onNewOrder,
   onStartFromQuote,
   isParsingNewQuote = false,
@@ -108,6 +114,7 @@ export function OrdersView({
   onDeleteOrder,
   onViewReport,
   onSendGmail,
+  onOpenSentEmails,
   onChangeStatus,
   onUpdateOrdemCompra,
   onUpdateOrcamento,
@@ -161,6 +168,16 @@ export function OrdersView({
       uniqueSuppliers,
     };
   }, [filteredOrders]);
+
+  const sentByOrderId = useMemo(() => {
+    const map = new Map<string, SentEmailRecord[]>();
+    for (const item of sentEmails) {
+      const list = map.get(item.orderId) || [];
+      list.push(item);
+      map.set(item.orderId, list);
+    }
+    return map;
+  }, [sentEmails]);
 
   const handleClearFilters = () => {
     setSearch('');
@@ -318,21 +335,34 @@ export function OrdersView({
           <div className="p-12 text-center">
             <p className="text-sm font-medium text-slate-900">
               {orders.length === 0
-                ? 'Nenhum pedido registrado ainda'
+                ? 'Controle de pedidos zerado para esta conta'
                 : 'Nenhum pedido corresponde aos filtros aplicados'}
             </p>
             <p className="text-sm text-slate-500 mt-1">
               {orders.length === 0
-                ? 'Insira o primeiro pedido interno selecionando a loja e o fornecedor cadastrado.'
+                ? `Inicie o controle de pedidos da conta ${userEmail} importando um orçamento ou inserindo um novo pedido.`
                 : 'Tente limpar os filtros de busca ou data para visualizar os registros.'}
             </p>
-            <button
-              type="button"
-              onClick={orders.length === 0 ? onNewOrder : handleClearFilters}
-              className="mt-4 inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
-            >
-              {orders.length === 0 ? 'Inserir Primeiro Pedido' : 'Limpar Filtros'}
-            </button>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+              {orders.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => startQuoteInputRef.current?.click()}
+                  disabled={isParsingNewQuote}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-blue-700 bg-blue-50 border border-blue-300 hover:bg-blue-100 rounded-lg cursor-pointer"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  Iniciar com Orçamento
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={orders.length === 0 ? onNewOrder : handleClearFilters}
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
+              >
+                {orders.length === 0 ? 'Inserir Primeiro Pedido' : 'Limpar Filtros'}
+              </button>
+            </div>
           </div>
         ) : (
           <div ref={tableWrapperRef} className="overflow-x-auto hide-x-scrollbar">
@@ -484,15 +514,27 @@ export function OrdersView({
                       </select>
                     </td>
                     <td className="py-2.5 px-3 whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => onSendGmail(order)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-red-700 bg-white/85 border border-red-200 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
-                        title="Enviar dados do pedido e orçamento pelo Gmail para José Mascarenhas"
-                      >
-                        <Mail className="h-3.5 w-3.5 shrink-0" />
-                        Enviar Gmail
-                      </button>
+                      <div className="flex flex-col items-start gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onSendGmail(order)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-red-700 bg-white/85 border border-red-200 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
+                          title={`Enviar pelo Gmail usando ${userEmail}`}
+                        >
+                          <Mail className="h-3.5 w-3.5 shrink-0" />
+                          Enviar Gmail
+                        </button>
+                        {(sentByOrderId.get(order.id)?.length || 0) > 0 && (
+                          <button
+                            type="button"
+                            onClick={onOpenSentEmails}
+                            className="text-[11px] font-medium text-emerald-800 hover:underline cursor-pointer"
+                            title={`Enviado por ${sentByOrderId.get(order.id)![0].senderEmail}`}
+                          >
+                            Enviado ({sentByOrderId.get(order.id)!.length})
+                          </button>
+                        )}
+                      </div>
                     </td>
                     <td className="py-3 px-3 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1">
