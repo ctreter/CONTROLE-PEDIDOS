@@ -3,29 +3,18 @@ import {
   AlertCircle,
   FileUp,
   Loader2,
-  LogOut,
-  Mail,
   Paperclip,
   Plus,
   Send,
   Trash2,
   X,
 } from 'lucide-react';
-import { User } from 'firebase/auth';
 import { PurchaseOrder, QuoteAttachment } from '../types';
 import {
   buildOrderEmailDefaults,
-  clearGmailAccessToken,
   DEFAULT_RECIPIENT_EMAIL,
   DEFAULT_RECIPIENT_NAME,
-  getCachedGmailSession,
-  getGmailAccessToken,
-  initGmailAuth,
-  isGmailOAuthConfigured,
-  PREFERRED_SENDER_EMAIL,
   sendOrderEmailViaGmail,
-  signInWithGmail,
-  signOutGmail,
 } from '../utils/gmailClient';
 import {
   formatFileSize,
@@ -45,6 +34,7 @@ export interface GmailSentPayload {
 
 interface GmailSendModalProps {
   order: PurchaseOrder | null;
+  senderEmail?: string;
   onClose: () => void;
   onAttachQuote: (orderId: string, attachment: QuoteAttachment) => void;
   onEmailSent: (payload: GmailSentPayload) => void;
@@ -52,34 +42,18 @@ interface GmailSendModalProps {
 
 export function GmailSendModal({
   order,
+  senderEmail,
   onClose,
   onAttachQuote,
   onEmailSent,
 }: GmailSendModalProps) {
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
-  const [authUser, setAuthUser] = useState<User | null>(
-    () => getCachedGmailSession().user
-  );
-  const [hasToken, setHasToken] = useState<boolean>(
-    () => getCachedGmailSession().hasToken
-  );
-  const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState('');
   const [extraAttachments, setExtraAttachments] = useState<QuoteAttachment[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const extraFileInputRef = useRef<HTMLInputElement>(null);
-
-  const oauthConfigured = isGmailOAuthConfigured();
-
-  useEffect(() => {
-    const unsubscribe = initGmailAuth((user, tokenReady) => {
-      setAuthUser(user);
-      setHasToken(tokenReady);
-    });
-    return unsubscribe;
-  }, []);
 
   useEffect(() => {
     if (!order) return;
@@ -88,43 +62,9 @@ export function GmailSendModal({
     setBody(defaults.body);
     setExtraAttachments([]);
     setError('');
-    const cached = getCachedGmailSession();
-    setAuthUser(cached.user);
-    setHasToken(cached.hasToken);
   }, [order]);
 
   if (!order) return null;
-
-  const handleGoogleSignIn = async (forceAccountSelect = false): Promise<{ user: User; accessToken: string } | null> => {
-    setError('');
-    setIsLoggingIn(true);
-    try {
-      const { user, accessToken } = await signInWithGmail({
-        loginHint: forceAccountSelect
-          ? undefined
-          : authUser?.email || PREFERRED_SENDER_EMAIL,
-        forceAccountSelect,
-      });
-      setAuthUser(user);
-      setHasToken(true);
-      return { user, accessToken };
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Não foi possível conectar a conta Gmail.'
-      );
-      return null;
-    } finally {
-      setIsLoggingIn(false);
-    }
-  };
-
-  const handleSignOut = async () => {
-    await signOutGmail();
-    setAuthUser(null);
-    setHasToken(false);
-  };
 
   const handleAttachMissingQuote = async (file: File | undefined) => {
     if (!file) return;
@@ -184,24 +124,16 @@ export function GmailSendModal({
       return;
     }
 
-    let token = await getGmailAccessToken();
-    let activeEmail = authUser?.email || PREFERRED_SENDER_EMAIL;
-    if (!token) {
-      const signedIn = await handleGoogleSignIn();
-      if (!signedIn) return;
-      token = signedIn.accessToken;
-      activeEmail = signedIn.user.email || activeEmail;
-    }
-
     const allAttachments: QuoteAttachment[] = [
       ...(order.orcamentoAnexo ? [order.orcamentoAnexo] : []),
       ...extraAttachments,
     ];
 
+    const activeEmail = senderEmail || 'usuário';
+
     setIsSending(true);
     try {
       const sentResult = await sendOrderEmailViaGmail({
-        accessToken: token,
         toEmail: DEFAULT_RECIPIENT_EMAIL,
         toName: DEFAULT_RECIPIENT_NAME,
         subject: subject.trim(),
@@ -223,12 +155,15 @@ export function GmailSendModal({
         err instanceof Error ? err.message : 'Erro ao enviar e-mail pelo Gmail.';
       if (
         message.includes('401') ||
-        message.toLowerCase().includes('invalid credentials')
+        message.toLowerCase().includes('invalid credentials') ||
+        message.toLowerCase().includes('não autenticado')
       ) {
-        clearGmailAccessToken();
-        setHasToken(false);
+        setError(
+          'Sessão expirada. Faça logout e login novamente para reconectar o Gmail.'
+        );
+      } else {
+        setError(message);
       }
-      setError(message);
     } finally {
       setIsSending(false);
     }
@@ -246,7 +181,9 @@ export function GmailSendModal({
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="h-9 w-9 rounded-lg bg-red-50 text-red-700 flex items-center justify-center shrink-0">
-              <Mail className="h-5 w-5" />
+              <svg className="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M20 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z"/>
+              </svg>
             </div>
             <div>
               <h2
@@ -273,83 +210,12 @@ export function GmailSendModal({
 
         {/* Body */}
         <div className="p-6 space-y-4 overflow-y-auto">
-          {!oauthConfigured && (
-            <div className="flex items-start gap-2.5 px-3.5 py-3 text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg">
-              <AlertCircle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-semibold">
-                  Integração do Gmail aguardando configuração
-                </p>
-                <p className="mt-0.5 text-amber-800">
-                  Recarregue o aplicativo após concluir a conexão com o Gmail para habilitar a conta{' '}
-                  <strong>{PREFERRED_SENDER_EMAIL}</strong>.
-                </p>
-              </div>
+          {/* Account info strip */}
+          <div className="flex items-center justify-between px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg">
+            <div className="text-xs text-slate-700">
+              <span className="font-medium text-emerald-700">Enviando como:</span>{' '}
+              <strong className="font-mono">{senderEmail || 'usuário conectado'}</strong>
             </div>
-          )}
-
-          {/* Account connection strip */}
-          <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg">
-            {!authUser ? (
-              <>
-                <div className="text-xs text-slate-600">
-                  <span className="font-medium text-slate-800">Conta de envio:</span>{' '}
-                  Conecte com <strong>{PREFERRED_SENDER_EMAIL}</strong>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleGoogleSignIn(false)}
-                  disabled={isLoggingIn || !oauthConfigured}
-                  className="inline-flex items-center gap-2.5 px-3.5 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-300 rounded-md shadow-xs hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
-                >
-                  <svg className="h-4 w-4 shrink-0" viewBox="0 0 48 48" aria-hidden="true">
-                    <path
-                      fill="#EA4335"
-                      d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-                    />
-                    <path
-                      fill="#4285F4"
-                      d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-                    />
-                  </svg>
-                  {isLoggingIn ? 'Conectando...' : 'Sign in with Google'}
-                </button>
-              </>
-            ) : (
-              <>
-                <div className="text-xs text-slate-700">
-                  <span className="font-medium text-emerald-700">
-                    {hasToken ? 'Gmail conectado:' : 'Conta mantida:'}
-                  </span>{' '}
-                  <strong className="font-mono">{authUser.email}</strong>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handleGoogleSignIn(true)}
-                    className="text-xs font-medium text-blue-700 hover:underline cursor-pointer"
-                  >
-                    Trocar conta
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleSignOut()}
-                    className="inline-flex items-center gap-1 px-2 py-1 text-xs text-slate-600 hover:text-slate-900 bg-white border border-slate-200 rounded cursor-pointer"
-                  >
-                    <LogOut className="h-3 w-3" />
-                    Sair
-                  </button>
-                </div>
-              </>
-            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -527,7 +393,7 @@ export function GmailSendModal({
           </div>
         )}
 
-        {/* Footer (acts as explicit review & send confirmation) */}
+        {/* Footer */}
         <div className="flex items-center justify-between gap-3 px-6 py-4 border-t border-slate-200 bg-slate-50 shrink-0">
           <p className="text-[11px] text-slate-500">
             Ao enviar, o pedido será atualizado para <strong>Aberto</strong> no relatório.
@@ -544,19 +410,15 @@ export function GmailSendModal({
             <button
               type="button"
               onClick={() => void handleSendDirect()}
-              disabled={isSending || isLoggingIn || !oauthConfigured}
+              disabled={isSending}
               className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-red-600 hover:bg-red-700 disabled:opacity-50 rounded-lg cursor-pointer"
             >
-              {isSending || isLoggingIn ? (
+              {isSending ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <Send className="h-4 w-4" />
               )}
-              {isLoggingIn
-                ? 'Conectando Gmail...'
-                : isSending
-                  ? 'Enviando...'
-                  : 'Enviar pelo Gmail'}
+              {isSending ? 'Enviando...' : 'Enviar pelo Gmail'}
             </button>
           </div>
         </div>
@@ -564,3 +426,4 @@ export function GmailSendModal({
     </div>
   );
 }
+
