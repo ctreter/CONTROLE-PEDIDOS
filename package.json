@@ -10,6 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@google/genai": "^0.5.0",
     "@tailwindcss/vite": "^4.0.0",
     "@vitejs/plugin-react": "^4.3.0",
     "dotenv": "^16.4.0",
@@ -24,6 +25,7 @@
     "passport-google-oauth20": "^2.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "unpdf": "^2.2.3",
     "vite": "^6.0.0"
   },
   "devDependencies": {
@@ -40,3 +42,4 @@
     "typescript": "^5.7.0"
   }
 }
+
