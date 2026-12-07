@@ -1,10 +1,21 @@
 import React, { useState } from 'react';
-import { AlertCircle, ClipboardList, Loader2, Mail, ShieldCheck } from 'lucide-react';
+import {
+  AlertCircle,
+  Check,
+  ClipboardList,
+  Copy,
+  Loader2,
+  Mail,
+  ShieldCheck,
+} from 'lucide-react';
 import { User } from 'firebase/auth';
 import {
+  getActiveFirebaseProjectId,
+  GmailAuthError,
   isGmailOAuthConfigured,
   PREFERRED_SENDER_EMAIL,
   signInWithGmail,
+  signInWithGmailRedirect,
 } from '../utils/gmailClient';
 
 interface GoogleLoginScreenProps {
@@ -14,10 +25,19 @@ interface GoogleLoginScreenProps {
 export function GoogleLoginScreen({ onSignedIn }: GoogleLoginScreenProps) {
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [error, setError] = useState('');
+  const [errorCode, setErrorCode] = useState<string | undefined>(undefined);
+  const [copiedDomain, setCopiedDomain] = useState(false);
+  const [lastHint, setLastHint] = useState<string | undefined>(undefined);
   const oauthConfigured = isGmailOAuthConfigured();
+  const currentHostname =
+    typeof window !== 'undefined' ? window.location.hostname : '';
+  const projectId = getActiveFirebaseProjectId();
 
   const handleSignIn = async (loginHint?: string) => {
     setError('');
+    setErrorCode(undefined);
+    setCopiedDomain(false);
+    setLastHint(loginHint);
     setIsLoggingIn(true);
     try {
       const { user } = await signInWithGmail({
@@ -26,13 +46,47 @@ export function GoogleLoginScreen({ onSignedIn }: GoogleLoginScreenProps) {
       });
       onSignedIn(user);
     } catch (err) {
+      if (err instanceof GmailAuthError) {
+        setErrorCode(err.code);
+        setError(err.message);
+      } else {
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível entrar com a conta Google.'
+        );
+      }
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
+  const handleRedirectFallback = async () => {
+    setError('');
+    setIsLoggingIn(true);
+    try {
+      await signInWithGmailRedirect({
+        loginHint: lastHint,
+        forceAccountSelect: true,
+      });
+    } catch (err) {
+      setIsLoggingIn(false);
       setError(
         err instanceof Error
           ? err.message
-          : 'Não foi possível entrar com a conta Google.'
+          : 'Não foi possível redirecionar para o login do Google.'
       );
-    } finally {
-      setIsLoggingIn(false);
+    }
+  };
+
+  const handleCopyHostname = async () => {
+    if (!currentHostname) return;
+    try {
+      await navigator.clipboard.writeText(currentHostname);
+      setCopiedDomain(true);
+      setTimeout(() => setCopiedDomain(false), 2500);
+    } catch {
+      // Clipboard API unavailable
     }
   };
 
@@ -87,10 +141,53 @@ export function GoogleLoginScreen({ onSignedIn }: GoogleLoginScreenProps) {
           {error && (
             <div
               role="alert"
-              className="flex items-start gap-2 px-3.5 py-2.5 text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg"
+              className="space-y-2 px-3.5 py-2.5 text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg"
             >
-              <AlertCircle className="h-4 w-4 text-red-700 shrink-0 mt-0.5" />
-              <span>{error}</span>
+              <div className="flex items-start gap-2">
+                <AlertCircle className="h-4 w-4 text-red-700 shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+
+              {errorCode === 'auth/unauthorized-domain' && currentHostname && (
+                <div className="pt-1 pl-6 space-y-1.5">
+                  {projectId && (
+                    <p className="text-[11px] text-red-700">
+                      Projeto Firebase ativo:{' '}
+                      <span className="font-mono font-semibold">{projectId}</span>
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyHostname()}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-red-900 bg-white border border-red-300 rounded hover:bg-red-100/60 cursor-pointer"
+                  >
+                    {copiedDomain ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-700" />
+                        Domínio copiado
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        Copiar domínio ({currentHostname})
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+
+              {errorCode === 'auth/popup-blocked' && (
+                <div className="pt-1 pl-6">
+                  <button
+                    type="button"
+                    onClick={() => void handleRedirectFallback()}
+                    disabled={isLoggingIn}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-red-900 bg-white border border-red-300 rounded hover:bg-red-100/60 cursor-pointer"
+                  >
+                    Entrar via redirecionamento
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

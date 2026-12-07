@@ -2,14 +2,16 @@ import { FirebaseApp, getApps, initializeApp } from 'firebase/app';
 import {
   browserLocalPersistence,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   reauthenticateWithPopup,
   setPersistence,
   signInWithPopup,
+  signInWithRedirect,
   User,
 } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import defaultFirebaseConfig from '../../firebase-applet-config.json';
 import { PurchaseOrder, QuoteAttachment } from '../types';
 import { formatCurrencyBRL } from './formatters';
 
@@ -22,8 +24,53 @@ export const APPROVAL_RECIPIENT_EMAIL = 'felipe.araujo@stz.com.br';
 
 const TOKEN_TTL_MS = 50 * 60 * 1000; // 50 minutes in-memory safety window
 
+function resolveFirebaseConfig() {
+  const envApiKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim();
+  const envAuthDomain = import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim();
+  const envProjectId = import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim();
+  const envAppId = import.meta.env.VITE_FIREBASE_APP_ID?.trim();
+  const envStorageBucket = import.meta.env.VITE_FIREBASE_STORAGE_BUCKET?.trim();
+  const envMessagingSenderId =
+    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim();
+
+  if (envApiKey && envAuthDomain && envProjectId) {
+    return {
+      apiKey: envApiKey,
+      authDomain: envAuthDomain,
+      projectId: envProjectId,
+      appId: envAppId || '',
+      storageBucket: envStorageBucket || '',
+      messagingSenderId: envMessagingSenderId || '',
+    };
+  }
+
+  return {
+    ...defaultFirebaseConfig,
+    ...(envAuthDomain ? { authDomain: envAuthDomain } : {}),
+  };
+}
+
+const firebaseConfig = resolveFirebaseConfig();
+
+export function getActiveFirebaseProjectId(): string {
+  return firebaseConfig?.projectId || '';
+}
+
 export function isGmailOAuthConfigured(): boolean {
-  return Boolean(firebaseConfig?.apiKey && firebaseConfig?.projectId);
+  return Boolean(
+    firebaseConfig?.apiKey &&
+      firebaseConfig?.authDomain &&
+      firebaseConfig?.projectId
+  );
+}
+
+export class GmailAuthError extends Error {
+  code?: string;
+  constructor(message: string, code?: string) {
+    super(message);
+    this.name = 'GmailAuthError';
+    this.code = code;
+  }
 }
 
 let firebaseAppInstance: FirebaseApp | null = null;
@@ -72,6 +119,22 @@ export function initGmailAuth(
     return () => {};
   }
 
+  void getRedirectResult(auth)
+    .then((result) => {
+      if (!result) return;
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (credential?.accessToken) {
+        cachedAccessToken = credential.accessToken;
+        cachedTokenExpiresAt = Date.now() + TOKEN_TTL_MS;
+      }
+      if (onAuthChange) {
+        onAuthChange(result.user, hasValidInMemoryToken());
+      }
+    })
+    .catch((err) => {
+      console.error('Erro ao concluir redirecionamento Google:', err);
+    });
+
   return onAuthStateChanged(auth, (user) => {
     if (user) {
       if (onAuthChange) onAuthChange(user, hasValidInMemoryToken());
@@ -83,51 +146,58 @@ export function initGmailAuth(
   });
 }
 
-function mapFirebaseAuthError(err: unknown): Error {
+function mapFirebaseAuthError(err: unknown): GmailAuthError {
   const code =
     typeof err === 'object' && err !== null && 'code' in err
       ? String((err as { code: unknown }).code)
-      : '';
+      : undefined;
 
   if (code === 'auth/popup-blocked') {
-    return new Error(
-      'O navegador bloqueou a janela de login do Google. Libere pop-ups para este site e tente novamente.'
+    return new GmailAuthError(
+      'O navegador bloqueou a janela de login do Google. Libere pop-ups para este site ou utilize o login por redirecionamento.',
+      code
     );
   }
   if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-    return new Error(
-      'A janela de login do Google foi fechada antes de concluir a autenticação.'
+    return new GmailAuthError(
+      'A janela de login do Google foi fechada antes de concluir a autenticação.',
+      code
     );
   }
   if (code === 'auth/unauthorized-domain') {
-    return new Error(
-      'Este domínio não está autorizado nas configurações de autenticação do Google.'
+    const currentHost =
+      typeof window !== 'undefined' ? window.location.hostname : '';
+    return new GmailAuthError(
+      currentHost
+        ? `O domínio "${currentHost}" não está autorizado no Firebase Authentication. Adicione este domínio em Firebase Console > Authentication > Settings > Authorized domains.`
+        : 'Este domínio não está autorizado nas configurações de autenticação do Google.',
+      code
     );
   }
-  if (err instanceof Error) return err;
-  return new Error('Não foi possível conectar a conta Gmail.');
+  if (code === 'auth/operation-not-allowed') {
+    return new GmailAuthError(
+      'O provedor Google não está ativado no Firebase Authentication. Ative "Google" em Sign-in method no Firebase Console.',
+      code
+    );
+  }
+  if (err instanceof GmailAuthError) return err;
+  if (err instanceof Error) return new GmailAuthError(err.message, code);
+  return new GmailAuthError('Não foi possível conectar a conta Gmail.', code);
 }
 
-export async function signInWithGmail(options?: {
+function buildGoogleProvider(options?: {
   loginHint?: string;
   forceAccountSelect?: boolean;
-}): Promise<{ user: User; accessToken: string }> {
-  const auth = ensureAuth();
-  if (!auth) {
-    throw new Error(
-      'Integração com o Gmail não configurada neste projeto.'
-    );
-  }
-
-  const currentUser = auth.currentUser;
+  currentUserEmail?: string | null;
+}) {
   const targetHint = options?.forceAccountSelect
     ? options?.loginHint
-    : options?.loginHint || currentUser?.email || PREFERRED_SENDER_EMAIL;
+    : options?.loginHint || options?.currentUserEmail || PREFERRED_SENDER_EMAIL;
 
   const isSameAsCurrent =
-    Boolean(currentUser?.email) &&
+    Boolean(options?.currentUserEmail) &&
     Boolean(targetHint) &&
-    currentUser!.email!.toLowerCase() === targetHint!.toLowerCase();
+    options!.currentUserEmail!.toLowerCase() === targetHint!.toLowerCase();
 
   const provider = new GoogleAuthProvider();
   for (const scope of GMAIL_SCOPES) {
@@ -138,10 +208,52 @@ export async function signInWithGmail(options?: {
   if (targetHint) {
     customParams.login_hint = targetHint;
   }
-  if (options?.forceAccountSelect || (currentUser && !isSameAsCurrent)) {
+  if (
+    options?.forceAccountSelect ||
+    (options?.currentUserEmail && !isSameAsCurrent)
+  ) {
     customParams.prompt = 'select_account';
   }
   provider.setCustomParameters(customParams);
+
+  return { provider, isSameAsCurrent };
+}
+
+export async function signInWithGmailRedirect(options?: {
+  loginHint?: string;
+  forceAccountSelect?: boolean;
+}): Promise<void> {
+  const auth = ensureAuth();
+  if (!auth) {
+    throw new GmailAuthError(
+      'Integração com o Gmail não configurada neste projeto.'
+    );
+  }
+  const { provider } = buildGoogleProvider({
+    loginHint: options?.loginHint,
+    forceAccountSelect: options?.forceAccountSelect,
+    currentUserEmail: auth.currentUser?.email,
+  });
+  await signInWithRedirect(auth, provider);
+}
+
+export async function signInWithGmail(options?: {
+  loginHint?: string;
+  forceAccountSelect?: boolean;
+}): Promise<{ user: User; accessToken: string }> {
+  const auth = ensureAuth();
+  if (!auth) {
+    throw new GmailAuthError(
+      'Integração com o Gmail não configurada neste projeto.'
+    );
+  }
+
+  const currentUser = auth.currentUser;
+  const { provider, isSameAsCurrent } = buildGoogleProvider({
+    loginHint: options?.loginHint,
+    forceAccountSelect: options?.forceAccountSelect,
+    currentUserEmail: currentUser?.email,
+  });
 
   try {
     isSigningIn = true;
@@ -151,7 +263,7 @@ export async function signInWithGmail(options?: {
         : await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
-      throw new Error(
+      throw new GmailAuthError(
         'O Google não retornou permissão de envio para o Gmail. Tente conectar novamente marcando a permissão de envio.'
       );
     }
@@ -171,7 +283,9 @@ export async function signInWithGmail(options?: {
       const result = await signInWithPopup(auth, provider);
       const credential = GoogleAuthProvider.credentialFromResult(result);
       if (!credential?.accessToken) {
-        throw new Error('Não foi possível obter permissão de envio para o Gmail.');
+        throw new GmailAuthError(
+          'Não foi possível obter permissão de envio para o Gmail.'
+        );
       }
       cachedAccessToken = credential.accessToken;
       cachedTokenExpiresAt = Date.now() + TOKEN_TTL_MS;
