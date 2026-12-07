@@ -1,7 +1,10 @@
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { defineConfig } from 'vite';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(() => {
   return {
@@ -26,9 +29,14 @@ export default defineConfig(() => {
         },
       },
     ],
+    define: {
+      // Polyfill para "Buffer" e "global" usados pelo gmailClient.ts no browser
+      global: 'globalThis',
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
+        buffer: 'buffer/',
       },
     },
     server: {
@@ -39,3 +47,4 @@ export default defineConfig(() => {
     },
   };
 });
+
