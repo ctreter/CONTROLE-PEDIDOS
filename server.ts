@@ -44,10 +44,6 @@ function assertEnv(name: string): string {
   return value;
 }
 
-// No Vercel as funções são serverless e SEM estado: não existe "memória" para
-// guardar a sessão entre uma requisição e outra. Por isso trocamos express-session
-// (guarda em memória) por cookie-session (guarda a sessão num cookie assinado).
-// Assim o login e o token do Gmail sobrevivem ao cold start e ao scale-to-zero.
 app.use(
   cookieSession({
     name: 'stz_session',
@@ -58,6 +54,32 @@ app.use(
     maxAge: 1000 * 60 * 60 * 24 * 7, // 7 dias
   })
 );
+
+// ---------------------------------------------------------------------------
+// CORREÇÃO: o Passport 0.6+ (incluindo o 0.7 do package.json) chama
+// req.session.regenerate(), req.session.save() e req.session.destroy() durante
+// o login/logout. O cookie-session NÃO implementa esses métodos — sem eles, o
+// retorno do Google quebra com 500 FUNCTION_INVOCATION_FAILED. Os shims abaixo
+// adicionam os métodos com o comportamento esperado (sem trocar de lib).
+// ---------------------------------------------------------------------------
+app.use((req: Request, _res: Response, next: NextFunction) => {
+  const s = req.session as typeof req.session & {
+    regenerate?: (cb?: (err?: Error) => void) => void;
+    save?: (cb?: (err?: Error) => void) => void;
+    destroy?: (cb?: (err?: Error) => void) => void;
+  };
+
+  s.regenerate = s.regenerate || ((cb) => cb?.());
+  s.save = s.save || ((cb) => cb?.());
+  s.destroy =
+    s.destroy ||
+    ((cb) => {
+      req.session = null as unknown as typeof req.session;
+      cb?.();
+    });
+
+  next();
+});
 
 app.use(passport.initialize());
 app.use(passport.session());
@@ -146,7 +168,7 @@ app.get(
     req.logout((err) => {
       if (err) return next(err);
       // cookie-session: limpar a sessão é só zerar o objeto (não existe destroy)
-      req.session = null;
+      req.session = null as unknown as typeof req.session;
       res.redirect('/');
     });
   }
@@ -341,6 +363,15 @@ app.use('/api', (_req: Request, res: Response) => {
   res.status(404).json({ error: 'Rota não encontrada.' });
 });
 
+// Handler de erro global — transforma erros não tratados em JSON útil em vez
+// de deixar a função serverless retornar um 500 opaco.
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  console.error('[server] erro não tratado:', err);
+  const message =
+    err instanceof Error ? err.message : 'Erro interno do servidor.';
+  res.status(500).json({ error: message });
+});
+
 if (process.env.NODE_ENV !== 'production') {
   const port = Number(process.env.PORT || 3000);
   app.listen(port, () => {
@@ -349,3 +380,4 @@ if (process.env.NODE_ENV !== 'production') {
 }
 
 export default app;
+
