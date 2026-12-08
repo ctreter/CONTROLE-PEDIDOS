@@ -1,21 +1,21 @@
 {
   "name": "pedidos-stz",
-  "version": "1.0.0",
   "private": true,
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "tsx watch api/server.ts",
+    "start": "NODE_ENV=production tsx api/server.ts",
     "build": "vite build",
     "preview": "vite preview"
   },
   "dependencies": {
     "@google/genai": "^0.5.0",
-    "buffer": "^6.0.3",
     "cookie-session": "^1.4.0",
     "dotenv": "^16.6.1",
     "express": "^4.22.3",
-    "jspdf": "^4.2.1",
-    "jspdf-autotable": "^5.0.9",
+    "jspdf": "^2.5.2",
+    "jspdf-autotable": "^3.8.4",
     "lucide-react": "^0.454.0",
     "passport": "^0.7.0",
     "passport-google-oauth20": "^2.0.0",
@@ -25,22 +25,18 @@
   },
   "devDependencies": {
     "@types/cookie-session": "^2.0.49",
-    "@types/express": "^4.17.21",
-    "@types/node": "^20.11.0",
-    "@types/passport": "^1.0.16",
-    "@types/passport-google-oauth20": "^2.0.16",
-    "@types/react": "^18.3.3",
-    "@types/react-dom": "^18.3.0",
-    "@vitejs/plugin-react": "^4.3.1",
-    "@vercel/node": "^3.2.1",
-    "autoprefixer": "^10.4.19",
-    "postcss": "^8.4.39",
-    "tailwindcss": "^3.4.6",
-    "tsx": "^4.19.0",
-    "typescript": "^5.5.3",
-    "vite": "^5.4.0"
+    "@types/express": "^4.17.25",
+    "@types/node": "^22.20.7",
+    "@types/passport": "^1.0.17",
+    "@types/passport-google-oauth20": "^2.0.17",
+    "@types/react": "^18.3.32",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^4.7.0",
+    "autoprefixer": "^10.7.1",
+    "postcss": "^8.5.34",
+    "tailwindcss": "^3.4.19",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "vite": "^5.4.21"
   }
 }
-
-
-
