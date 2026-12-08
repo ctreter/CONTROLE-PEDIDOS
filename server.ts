@@ -1,5 +1,5 @@
 import express, { NextFunction, Request, Response } from 'express';
-import session from 'express-session';
+import cookieSession from 'cookie-session';
 import passport from 'passport';
 import {
   Profile,
@@ -44,17 +44,18 @@ function assertEnv(name: string): string {
   return value;
 }
 
+// No Vercel as funções são serverless e SEM estado: não existe "memória" para
+// guardar a sessão entre uma requisição e outra. Por isso trocamos express-session
+// (guarda em memória) por cookie-session (guarda a sessão num cookie assinado).
+// Assim o login e o token do Gmail sobrevivem ao cold start e ao scale-to-zero.
 app.use(
-  session({
+  cookieSession({
+    name: 'stz_session',
     secret: process.env.SESSION_SECRET || 'stz-dev-secret-trocar-em-producao',
-    resave: false,
-    saveUninitialized: false,
-    cookie: {
-      secure: process.env.NODE_ENV === 'production',
-      httpOnly: true,
-      sameSite: 'lax',
-      maxAge: 1000 * 60 * 60 * 24 * 7, // 7 dias
-    },
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    maxAge: 1000 * 60 * 60 * 24 * 7, // 7 dias
   })
 );
 
@@ -144,10 +145,9 @@ app.get(
   (req: Request, res: Response, next: NextFunction) => {
     req.logout((err) => {
       if (err) return next(err);
-      req.session.destroy((destroyErr) => {
-        if (destroyErr) return next(destroyErr);
-        res.redirect('/');
-      });
+      // cookie-session: limpar a sessão é só zerar o objeto (não existe destroy)
+      req.session = null;
+      res.redirect('/');
     });
   }
 );
@@ -349,4 +349,3 @@ if (process.env.NODE_ENV !== 'production') {
 }
 
 export default app;
-
